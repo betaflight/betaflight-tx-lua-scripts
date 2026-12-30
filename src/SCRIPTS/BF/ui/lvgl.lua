@@ -640,6 +640,20 @@ local function buildMainMenu()
             end,
         })
     end
+
+    addSpacer(body)
+    body:button({
+        w = FULL,
+        text = "Switch to Touch UI (reopen)",
+        press = function()
+            local f = io.open("/SCRIPTS/BF/ui.cfg", "w")
+            if f then
+                io.write(f, "touch")
+                io.close(f)
+            end
+            UI.shouldExit = true
+        end,
+    })
 end
 
 local function buildInit()
