@@ -86,7 +86,8 @@ function Controller.setEventListener(fn)
 end
 
 --- True while a page read or save is in flight. Renderers that issue extra
---- MSP requests can check this so they never race with page traffic.
+--- MSP requests must check this first, and must not send any in status.init,
+--- where the init step runs its own requests.
 function Controller.isBusy()
     if Controller.saving then
         return true
@@ -189,9 +190,9 @@ end
 --- Accepting a confirmation hands its init step back to the init state, which
 --- runs it frame by frame until it reports done.
 function Controller.confirmAccept()
-    if mspClearTxQ then
-        mspClearTxQ()
-    end
+    -- A request that is still queued would block the first request of the
+    -- init step, because mspSendRequest() drops a request when it is busy.
+    mspClearTxQ()
     Controller.state = status.init
     init = Controller.Page.init
     if eventListener then
@@ -256,6 +257,9 @@ function Controller.savePage()
 end
 
 function Controller.reboot()
+    -- Drop any queued request (e.g. a dashboard poll) so mspSendRequest()
+    -- does not silently discard the reboot command.
+    mspClearTxQ()
     protocol.mspRead(uiMsp.reboot)
     if eventListener then
         eventListener("reboot")
@@ -381,7 +385,7 @@ end
 --- last of them is the one to test: a partial reply leaves the tail nil.
 function Controller.isFieldEditable(f)
     local Page = Controller.Page
-    return Page ~= nil and Page.values ~= nil and f.vals ~= nil and Page.values[f.vals[#f.vals]] ~= nil and not f.ro
+    return Page ~= nil and Page.values ~= nil and f.vals ~= nil and f.value ~= nil and Page.values[f.vals[#f.vals]] ~= nil and not f.ro
 end
 
 --- Set a field and write the result back into Page.values, which stays the
@@ -398,9 +402,8 @@ function Controller.setFieldValue(f, value)
     local Page = Controller.Page
     local scale = f.scale or 1
     local mult = f.mult or 1
-    local step = math.abs(mult)
     f.value = clipValue(value, (f.min or 0) / scale, (f.max or 255) / scale)
-    f.value = math.floor(f.value * scale / step + 0.5) * step / scale
+    f.value = math.floor(f.value * scale / mult + 0.5) * mult / scale
     for idx = 1, #f.vals do
         Page.values[f.vals[idx]] = bit32.rshift(math.floor(f.value * scale + 0.5), (idx - 1) * 8)
     end
@@ -411,7 +414,7 @@ end
 
 --- Step a field by one detent in either direction.
 function Controller.incFieldValue(f, inc)
-    Controller.setFieldValue(f, (f.value or 0) + inc * (f.mult or 1) / (f.scale or 1))
+    Controller.setFieldValue(f, f.value + inc * (f.mult or 1) / (f.scale or 1))
 end
 
 function Controller.postEdit(f)
@@ -524,7 +527,7 @@ local function processMspReply(cmd, rx_buf, err)
         if Page.postLoad then
             Page.postLoad(Page)
         end
-        if eventListener then
+        if eventListener and Page.values then
             eventListener("pageLoaded", Page)
         end
         -- Compared here rather than field by field above, because above is not
