@@ -3,9 +3,8 @@
 --   * 6 deg horizontal chase view, rear RED / front GREEN props, cyan motors
 --   * Full background coordinate grid (minor + major lines)
 --   * 3 live circular gauges in bottom-right: Artificial Horizon, Compass, Altimeter
-local lcd = assert(loadScript("ui/gfx.lua"))()
-local loader = assert(loadScript("loader.lua"))()
-local T = loader("ui/theme.lua")
+local T = ...
+local lcd = T.gfx
 
 local Drone3D = {}
 
