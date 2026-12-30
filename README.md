@@ -35,19 +35,30 @@ The "Betaflight setup" script lets you configure Betaflight through the MSP prot
 
 <kbd>![Betaflight setup](docs/assets/images/how_to_use.gif)</kbd>
 
-On a colour radio running EdgeTX 2.11.7 / 2.12.1 or newer the script uses the
-radio's own LVGL widgets — dropdowns, toggles and number editors in a standard
+On a colour radio running EdgeTX 2.11.7 / 2.12.1 or newer the script defaults to
+the radio's own LVGL widgets — dropdowns, toggles and number editors in a standard
 EdgeTX page, with page navigation in the header. Everything else is the same
-script: the same settings, the same pages, the same protocol. Colour radios on
-other firmware versions, and every monochrome radio, keep the layout they have
-always had.
+script: the same settings, the same pages, the same protocol.
+
+A Betaflight Configurator-style Touch UI (`ui/touch_cfg.lua`) is also available
+for EdgeTX 2.5.0+ colour radios (scaled across 320x240, 320x480, 480x272,
+480x320 and 800x480 screens):
+
+- **EdgeTX 2.11.7 / 2.12.1 or newer (LVGL-capable)**: LVGL stays the default.
+  Select **Switch to Touch UI (reopen)** at the bottom of the main menu to switch
+  to the Touch UI (saved in `/SCRIPTS/BF/ui.cfg`), or switch back to LVGL from
+  the `...` Settings button in the Touch UI header.
+- **EdgeTX 2.5.0 to 2.11.6 / 2.12.0 (colour, non-LVGL)**: The Touch UI is enabled
+  automatically. Write `lcd` to `/SCRIPTS/BF/ui.cfg` to keep the classic layout.
+- **EdgeTX 2.4.0, OpenTX colour radios, and every monochrome radio**: Keep the
+  classic `ui/lcd.lua` layout they have always had.
 
 <kbd>![Main menu](screenshots/tool_mainmenu.png)</kbd>
 <kbd>![Settings page](screenshots/tool_page.png)</kbd>
 
 #### Controls
 
-Monochrome radios, and colour radios on other EdgeTX versions:
+Monochrome radios, OpenTX colour radios, and EdgeTX 2.4.0 colour radios:
 
 - [+] / [-] / [ROTARY ENCODER] - Used to navigate.
 - [PAGE] - Press to move to the next page. Long press to move to the previous page.
@@ -60,7 +71,15 @@ Colour radios on EdgeTX 2.11.7 / 2.12.1 or newer:
 - [PAGE] - Move to the next or previous page. The header's arrow buttons do the same.
 - [EXIT] - Go back, or exit the script from the main menu.
 
-There is no function menu on a colour radio. "Save page" is the last row of every
+Colour radios using the Touch UI (EdgeTX 2.5.0+ non-LVGL, or selected on LVGL-capable EdgeTX):
+
+- Touch any card, slider, tab, or button directly; drag vertically to scroll.
+- [ROTARY ENCODER] - Move focus between controls. Press [ENTER] to edit or confirm.
+- [PAGE] - Move to the next or previous page / category.
+- [EXIT] - Cancel an open editor/dialog, return to Setup 3D, or exit from Setup 3D.
+- `...` Settings button (top-right) - Toggle optional stick navigation (OFF by default) or switch back to LVGL.
+
+There is no function menu on an LVGL or Touch UI colour radio. On LVGL, "Save page" is the last row of every
 settings page, and the actions that concern the flight controller rather than the
 page you are on — reboot, accelerometer calibration, and the VTX table and board
 info downloads — are listed on the main menu under "Flight Controller".
@@ -71,8 +90,9 @@ info downloads — are listed on the main menu under "Flight Controller".
 
 Any changes to parameters in the script will not take effect until a save is manually initiated. Change the parameters you want to change, then send them back to the flight controller:
 
-- **Colour radios on EdgeTX 2.11.7 / 2.12.1 or newer** - select "Save page", the last row of the page.
-- **Monochrome radios**, and colour radios on other firmware versions - long press [ENTER] to open the function menu, then select "save page".
+- **Colour radios (LVGL)** - select "Save page", the last row of the page.
+- **Colour radios (Touch UI)** - tap **Save** in the bottom bar and confirm.
+- **Monochrome radios, OpenTX colour radios, and EdgeTX 2.4.0** - long press [ENTER] to open the function menu, then select "save page".
 
 Leaving a page without saving discards the changes on it.
 

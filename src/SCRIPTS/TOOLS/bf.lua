@@ -13,23 +13,52 @@ mcuId = nil
 -- renders stale. So the gate reads the firmware version itself. A colour
 -- radio below a floor falls through to ui/lcd.lua and keeps the rendering it
 -- has always had; there is no version-nag screen.
+local function readUiPref()
+    local f = io.open("/SCRIPTS/BF/ui.cfg", "r")
+    if not f then
+        return nil
+    end
+    local v = io.read(f, 8)
+    io.close(f)
+    if v then
+        v = string.gsub(v, "%s+", "")
+    end
+    return v
+end
+
+local _, _, fwMajor, fwMinor, fwRev, osname = getVersion()
+local isEdgeTx = (osname == "EdgeTX")
+
 local function lvglCapable()
-    if lvgl == nil then
+    if not isEdgeTx or lvgl == nil or not fwMajor then
         return false
     end
-    local _, _, major, minor, revision = getVersion()
-    if major ~= 2 then
-        return major > 2
+    if fwMajor ~= 2 then
+        return fwMajor > 2
     end
-    if minor == 11 then
-        return revision >= 7
+    if fwMinor == 11 then
+        return (fwRev or 0) >= 7
     end
-    if minor == 12 then
-        return revision >= 1
+    if fwMinor == 12 then
+        return (fwRev or 0) >= 1
     end
-    return minor > 12
+    return fwMinor > 12
 end
-local useLvgl = lvglCapable()
+
+-- ui/touch_cfg.lua requires EdgeTX 2.5.0+ colour LCD API (EdgeTX 2.4.0 omits
+-- RGB_FLAG from lcd.RGB(), and OpenTX 2.3.x stays on ui/lcd.lua).
+local function touchCapable()
+    if not isEdgeTx or (LCD_W or 0) < 320 or lcd == nil or lcd.RGB == nil or not fwMajor then
+        return false
+    end
+    return fwMajor > 2 or (fwMajor == 2 and (fwMinor or 0) >= 5)
+end
+
+local uiPref = readUiPref()
+local lvglSupported = lvglCapable()
+local touchSupported = touchCapable()
+local useTouchCfg = touchSupported and (uiPref == "touch" or (not lvglSupported and uiPref ~= "lcd"))
+local useLvgl = lvglSupported and not useTouchCfg and uiPref ~= "lcd"
 
 -- Forward-declared so init() can drop itself once it has run: the table this
 -- file returns stays on the standalone script's Lua stack for the whole
@@ -84,7 +113,13 @@ local function init()
         applyMock()
     end
 
-    UI = loader(useLvgl and "ui/lvgl.lua" or "ui/lcd.lua")
+    if radio.highRes and useLvgl then
+        UI = loader("ui/lvgl.lua")
+    elseif radio.highRes and useTouchCfg then
+        UI = loader("ui/touch_cfg.lua")
+    else
+        UI = loader("ui/lcd.lua")
+    end
     if UI.init then
         UI.init()
     end
