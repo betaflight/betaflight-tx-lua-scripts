@@ -6,18 +6,16 @@ local function compile()
     i = i + 1
     if script then
         lcd.clear()
-        lcd.drawText(6, 6, "Betaflight - Compiling...", SMLSIZE)
-        lcd.drawText(6, 26, script, SMLSIZE)
-        assert(loadScript(script, "tc"))
+        lcd.drawText(2, 2, "Compiling...", SMLSIZE)
+        lcd.drawText(2, 22, script, SMLSIZE)
+        assert(loadScript(script, 'c'))
         collectgarbage()
         return 0
     end
-    local file = io.open("COMPILE/scripts_compiled.lua", "w")
-    if file then
-        io.write(file, "return true\n")
-        io.close(file)
-        assert(loadScript("COMPILE/scripts_compiled.lua", "tc"))
-    end
+    local file = assert(io.open("COMPILE/scripts_compiled.lua", "w"))
+    assert(io.write(file, "return true"))
+    io.close(file)
+    assert(loadScript("COMPILE/scripts_compiled.lua", "c"))
     return 1
 end
 
