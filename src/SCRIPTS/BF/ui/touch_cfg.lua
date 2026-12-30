@@ -1,12 +1,13 @@
 -- Betaflight Configurator-Style Touch + Rotary UI (multi-resolution colour LCD)
 -- Live 3D Drone (Gyro/Acc check) + Inline Draggable Sliders for PIDs & Filters
+local lvglSupported = ...
 local loader = assert(loadScript("loader.lua"))()
 
 local Controller = loader("controller.lua")
 local Status     = loader("ui/touch_status.lua", Controller)
 local T          = loader("ui/theme.lua")
-local Graphs     = loader("ui/graphs_lcd.lua")
-local Drone3D    = loader("ui/drone3d.lua")
+local Graphs     = loader("ui/graphs_lcd.lua", T)
+local Drone3D    = loader("ui/drone3d.lua", T)
 local status     = Controller.status
 
 local UI = {}
@@ -53,13 +54,11 @@ local stickInitTS   = nil
 local stickAxes     = {
     ele = { dir = 0, nextTS = 0, locked = false },
     ail = { dir = 0, nextTS = 0, locked = false },
-    rud = { dir = 0, nextTS = 0, locked = false },
 }
 
 local function lockAllSticks()
     stickAxes.ele.locked = true
     stickAxes.ail.locked = true
-    stickAxes.rud.locked = true
 end
 
 local stickBlockedByThr = false
@@ -138,9 +137,10 @@ local activeSliderSnap = nil
 local contentClipTop = 38
 local contentClipBottom = 320
 
--- Cached rows for current page
+-- Cached rows & page-change tracker for stale input protection
 local cachedPageRef = nil
 local cachedRows = nil
+local lastPageRef = nil
 
 -- ============================================================================
 -- Helpers & field classification
@@ -228,6 +228,7 @@ local function sliderBounds(f)
 end
 
 local function applySliderAtX(s, tx)
+    if not Controller.isFieldEditable(s.field) then return end
     local r = (tx - s.x) / math.max(s.w, 1)
     if r < 0 then r = 0 elseif r > 1 then r = 1 end
     local rawVal = s.minV + r * (s.maxV - s.minV)
@@ -435,7 +436,7 @@ end
 
 local function openConfirm(opts)
     pendingConfirm = opts
-    -- Default focus = 1 (Annuler) so an accidental double-tap never confirms
+    -- Default focus = 1 (Cancel) so an accidental double-tap never confirms
     focusIdx = 1
     lockAllSticks()
 end
@@ -477,7 +478,7 @@ local function postEditField(f)
 end
 
 local function confirmFieldChange(f, title, oldVal, newVal, accentCol, unitSuffix, oldSnap, newSnap)
-    if not f or oldVal == newVal then return end
+    if not f or oldVal == newVal or not Controller.isFieldEditable(f) then return end
     if isOsdSelectorField(f) then
         Controller.setFieldValue(f, newVal)
         Status.snapshotClean(Controller.Page)
@@ -500,6 +501,7 @@ local function confirmFieldChange(f, title, oldVal, newVal, accentCol, unitSuffi
         color  = accentCol or T.COL_AMBER,
         okText = "CONFIRM",
         onOk   = function()
+            if not Controller.isFieldEditable(f) then return end
             if newSnap then
                 restorePageState(newSnap)
             else
@@ -508,6 +510,7 @@ local function confirmFieldChange(f, title, oldVal, newVal, accentCol, unitSuffi
             postEditField(f)
         end,
         onCancel = function()
+            if not Controller.isFieldEditable(f) then return end
             if oldSnap then
                 restorePageState(oldSnap)
                 postEditField(f)
@@ -521,25 +524,26 @@ end
 
 local function closeEditor(cancelRestore)
     if editField then
-        if cancelRestore then
+        local osdSel = isOsdSelectorField(editField)
+        local osdChanged = osdSel and (editOrigVal ~= nil) and (editField.value ~= editOrigVal)
+        if cancelRestore and Controller.isFieldEditable(editField) then
             if editSnapshot then
                 restorePageState(editSnapshot)
                 -- pos_osd.lua stores the selected element in the global `address`;
-                -- re-running setFieldValue invokes updateItems() to keep it in sync.
-                if isOsdSelectorField(editField) and editOrigVal ~= nil then
+                -- re-running setFieldValue invokes updateItems() only when it moved.
+                if osdChanged then
                     Controller.setFieldValue(editField, editOrigVal)
-                    Status.snapshotClean(Controller.Page)
                 end
             elseif editOrigVal ~= nil then
                 Controller.setFieldValue(editField, editOrigVal)
-                if isOsdSelectorField(editField) then
-                    Status.snapshotClean(Controller.Page)
-                end
             end
-        elseif isOsdSelectorField(editField) then
+        elseif not cancelRestore and osdChanged then
+            -- Element switched: reset dirty baseline for the newly loaded OSD element
             Status.snapshotClean(Controller.Page)
         end
-        postEditField(editField)
+        if Controller.Page and Controller.Page.values then
+            postEditField(editField)
+        end
     end
     editField = nil
     editMeta = nil
@@ -738,6 +742,18 @@ end
 -- Opening precision editor when a value pill is tapped
 -- ============================================================================
 
+local function choiceGridLayout(totalOpts)
+    local cols = (totalOpts <= 4) and 2 or 3
+    local rows = math.ceil(totalOpts / cols)
+    local btnH, gap = 34, 6
+    local mw = math.min(350, T.CONTENT_W - 12)
+    local mh = math.min(T.H - T.HEADER_H - 16, 44 + rows * (btnH + gap) + 38)
+    local availH = mh - 36 - 38
+    local maxRows = math.max(1, math.floor((availH + gap) / (btnH + gap)))
+    local perPage = cols * maxRows
+    return cols, maxRows, perPage, mw, mh, btnH, gap
+end
+
 local function activateField(f, title, accentCol)
     if not Controller.isFieldEditable(f) then return end
     if isToggle(f) then
@@ -759,9 +775,7 @@ local function activateField(f, title, accentCol)
     if editMeta.mode == "choice" and f.table then
         local base = f.min or 0
         local totalOpts = (f.max or base) - base + 1
-        local cols = (totalOpts <= 4) and 2 or 3
-        local maxRows = math.max(1, math.floor((math.min(T.H - T.HEADER_H - 16, 260) - 74 + 6) / 40))
-        local perPage = cols * maxRows
+        local _, _, perPage = choiceGridLayout(totalOpts)
         local selIdx = (f.value or base) - base + 1
         if selIdx >= 1 and perPage > 0 then
             choicePage = math.floor((selIdx - 1) / perPage) + 1
@@ -868,6 +882,7 @@ local function drawSliderCard(x, y, cw, title, f, accentCol, opts)
         local stepInc = opts.stepInc or 1
         local unitSuf = opts.unit or ""
         addHit(bxL, sy, btnW, sh, function()
+            if not Controller.isFieldEditable(f) then return end
             local oldSnap = snapshotPageState(Controller.Page)
             local ov = f.value
             Controller.incFieldValue(f, -stepInc)
@@ -876,6 +891,7 @@ local function drawSliderCard(x, y, cw, title, f, accentCol, opts)
             confirmFieldChange(f, title, ov, nv, effCol, unitSuf, oldSnap, newSnap)
         end, 1, false)
         addHit(bxR, sy, btnW, sh, function()
+            if not Controller.isFieldEditable(f) then return end
             local oldSnap = snapshotPageState(Controller.Page)
             local ov = f.value
             Controller.incFieldValue(f, stepInc)
@@ -905,7 +921,7 @@ local function drawSliderCard(x, y, cw, title, f, accentCol, opts)
 end
 
 -- ============================================================================
--- Setup / Tableau de bord (Live 3D Drone + Status + Quick Jumps)
+-- Setup / Dashboard (Live 3D Drone + Status + Quick Jumps)
 -- ============================================================================
 
 local function drawDashboard(x, topY, bottomY)
@@ -925,14 +941,15 @@ local function drawDashboard(x, topY, bottomY)
         do
             local rx = x + droneW + 6
             local rw = cw - droneW - 6
-            local stCol = (not telem or st.armed) and T.COL_ERR or T.COL_OK
+            local stFresh = Status.isStatusFresh()
+            local stCol = (not telem or (stFresh and st.armed)) and T.COL_ERR or (stFresh and T.COL_OK or T.COL_AMBER)
 
             T.card(rx, y, rw, topH, stCol)
 
-            -- Armed / Disarmed / Offline badge
+            -- Armed / Disarmed / Offline / Sync badge
             local stTxt = "OFFLINE"
             if telem then
-                if not st.loaded then stTxt = "SYNC..."
+                if not stFresh then stTxt = "SYNC..."
                 else stTxt = st.armed and "ARMED" or "DISARMED" end
             end
             T.badge(rx + 8, y + 4, rw - 14, 17, stTxt, stCol, T.TXT_DARK, T.FL_SML)
@@ -1357,6 +1374,7 @@ local function drawPidSliderAxisCard(x, y, cw, axisName, colHeaders, fields)
         local sliderLbl = axisName .. " - " .. hdr
         if editable then
             addHit(bxL, ry + 1, btnW, 21, function()
+                if not Controller.isFieldEditable(f) then return end
                 local oldSnap = snapshotPageState(Controller.Page)
                 local ov = f.value
                 Controller.incFieldValue(f, -1)
@@ -1364,6 +1382,7 @@ local function drawPidSliderAxisCard(x, y, cw, axisName, colHeaders, fields)
                 confirmFieldChange(f, sliderLbl, ov, f.value, axisCol, nil, oldSnap, newSnap)
             end, 1, false)
             addHit(bxR, ry + 1, btnW, 21, function()
+                if not Controller.isFieldEditable(f) then return end
                 local oldSnap = snapshotPageState(Controller.Page)
                 local ov = f.value
                 Controller.incFieldValue(f, 1)
@@ -1612,17 +1631,6 @@ end
 -- Chrome: Header, Sidebar, Sub-tabs, Footer
 -- ============================================================================
 
-local function hasLvglSupport()
-    if lvgl == nil then return false end
-    local _, _, major, minor, rev, osname = getVersion()
-    if osname ~= "EdgeTX" or not major then return false end
-    if major > 2 then return true end
-    if major == 2 and minor > 12 then return true end
-    if major == 2 and minor == 12 and (rev or 0) >= 1 then return true end
-    if major == 2 and minor == 11 and (rev or 0) >= 7 then return true end
-    return false
-end
-
 local function saveUiPref(mode)
     local f = io.open("/SCRIPTS/BF/ui.cfg", "w")
     if f then
@@ -1633,7 +1641,7 @@ end
 
 local function drawSettingsMenu()
     hitBoxes = {}
-    local hasLvgl = hasLvglSupport()
+    local hasLvgl = lvglSupported and true or false
     local w = math.min(280, T.W - 24)
     local h = hasLvgl and 196 or 158
     local x, y = math.floor((T.W - w) / 2), math.floor((T.H - h) / 2)
@@ -1665,9 +1673,11 @@ local function drawSettingsMenu()
     if hasLvgl then
         T.button(x + 12, rowY, w - 24, 32, "UI: Use LVGL (reopen)", T.BG_BTN, T.BORDER_HI, T.TXT_MAIN, T.COL_OK, T.FL_SML)
         addHit(x + 12, rowY, w - 24, 32, function()
-            saveUiPref("lvgl")
             menuOpen = false
-            shouldExit = true
+            performNav(function()
+                saveUiPref("lvgl")
+                shouldExit = true
+            end)
         end, 9)
         rowY = rowY + 38
     end
@@ -1679,6 +1689,8 @@ end
 local function drawHeader()
     T.fill(0, 0, T.W, T.HEADER_H - 2, T.BG_HEADER)
     T.fill(0, T.HEADER_H - 2, T.W, 2, T.BF_ORANGE)
+    -- Settings scrolled below the header must not receive its taps
+    addHit(0, 0, T.W, T.HEADER_H, function() end, 2, false)
 
     T.badge(6, 6, 30, 24, "BF", T.BF_ORANGE, T.TXT_DARK, T.FL_BOLD)
 
@@ -1776,6 +1788,7 @@ local function drawSubTabs(topY)
 
     T.fill(T.CONTENT_X, topY, T.CONTENT_W, barH, T.BG_SUBBAR)
     T.fill(T.CONTENT_X, topY + barH - 1, T.CONTENT_W, 1, T.BORDER)
+    addHit(T.CONTENT_X, topY, T.CONTENT_W, barH, function() end, 2, false)
 
     local perRow = math.ceil(#pages / rowsCount)
     local gap = 4
@@ -1816,6 +1829,7 @@ local function drawFooter()
 
     T.fill(T.CONTENT_X, fy, T.CONTENT_W, T.FOOTER_H, T.BG_HEADER)
     T.fill(T.CONTENT_X, fy, T.CONTENT_W, 2, dirty and T.COL_AMBER or T.BORDER)
+    addHit(T.CONTENT_X, fy, T.CONTENT_W, T.FOOTER_H, function() end, 2, false)
 
     local rx = T.CONTENT_X + 6
     local rw = 94
@@ -1877,7 +1891,7 @@ local function drawFooter()
                 detail = "Writing EEPROM to FC (" .. pTitle .. ")",
                 color  = T.COL_AMBER,
                 okText = "SAVE",
-                onOk   = function() Controller.savePage() end,
+                onOk   = function() Status.cancelPendingPoll(); Controller.savePage() end,
             })
         end
     end, 2)
@@ -1965,11 +1979,11 @@ local function drawNumericEditor()
     end
 
     local btns = {
-        { txt = "-" .. lblBig, bg = T.BG_BTN, fn = function() Controller.setFieldValue(f, (f.value or 0) - bigStep) end },
-        { txt = "-",           bg = T.BG_BTN, fn = function() Controller.incFieldValue(f, -1) end },
-        { txt = "Reset",       bg = T.BG_CARD, fn = function() Status.resetField(f); cachedPageRef = nil end },
-        { txt = "+",           bg = T.BG_BTN, fn = function() Controller.incFieldValue(f, 1) end },
-        { txt = "+" .. lblBig, bg = T.BG_BTN, fn = function() Controller.setFieldValue(f, (f.value or 0) + bigStep) end },
+        { txt = "-" .. lblBig, bg = T.BG_BTN, fn = function() if Controller.isFieldEditable(f) then Controller.setFieldValue(f, f.value - bigStep) end end },
+        { txt = "-",           bg = T.BG_BTN, fn = function() if Controller.isFieldEditable(f) then Controller.incFieldValue(f, -1) end end },
+        { txt = "Reset",       bg = T.BG_CARD, fn = function() if Controller.isFieldEditable(f) then Status.resetField(f); cachedPageRef = nil end end },
+        { txt = "+",           bg = T.BG_BTN, fn = function() if Controller.isFieldEditable(f) then Controller.incFieldValue(f, 1) end end },
+        { txt = "+" .. lblBig, bg = T.BG_BTN, fn = function() if Controller.isFieldEditable(f) then Controller.setFieldValue(f, f.value + bigStep) end end },
     }
     for i = 1, 5 do
         local bx = ex + 10 + (i - 1) * (bw + gap)
@@ -1993,18 +2007,10 @@ local function drawChoiceEditor()
         opts[#opts + 1] = { val = i, label = tostring(f.table[i]) }
     end
 
-    local cols = (#opts <= 4) and 2 or 3
-    local rows = math.ceil(#opts / cols)
-    local btnH, gap = 34, 6
-    local mw = math.min(350, T.CONTENT_W - 12)
-    local mh = math.min(T.H - T.HEADER_H - 16, 44 + rows * (btnH + gap) + 38)
+    local cols, _, perPage, mw, mh, btnH, gap = choiceGridLayout(#opts)
     local mx = T.CONTENT_X + math.floor((T.CONTENT_W - mw) / 2)
     local my = T.HEADER_H + math.floor((T.H - T.HEADER_H - mh) / 2)
     local col = (editMeta and editMeta.color) or T.BF_ORANGE
-
-    local availH = (mh - 36 - 38)
-    local maxRows = math.max(1, math.floor((availH + gap) / (btnH + gap)))
-    local perPage = cols * maxRows
     local totalPages = math.max(1, math.ceil(#opts / perPage))
     if choicePage < 1 then choicePage = 1 elseif choicePage > totalPages then choicePage = totalPages end
 
@@ -2088,6 +2094,7 @@ local function drawUnsavedModal()
     T.button(mx + 16, my + 60, mw - 32, 38, "Save now", T.COL_AMBER, T.BF_ORANGE, T.TXT_DARK, nil, T.FL_BOLD)
     addHit(mx + 16, my + 60, mw - 32, 38, function()
         pendingNav = nil
+        Status.cancelPendingPoll()
         Controller.savePage()
     end, 5)
 
@@ -2131,7 +2138,7 @@ local function drawConfirmActionModal()
 
     local bw = math.floor((mw - 36) / 2)
     local by = my + mh - 48
-    -- Left = Annuler (focusIdx 1 by default for safety), Right = CONFIRMER (focusIdx 2)
+    -- Left = Cancel (focusIdx 1 by default for safety), Right = CONFIRM (focusIdx 2)
     T.button(mx + 12, by, bw, 38, "Cancel", T.BG_BTN, T.BORDER_HI, T.TXT_MAIN, nil, T.FL_BOLD)
     addHit(mx + 12, by, bw, 38, cancelPendingConfirm, 6)
 
@@ -2182,7 +2189,7 @@ local function drawConfirmScreen()
         lockAllSticks()
     end, 4, false)
 
-    -- Left = Annuler (index 1, safe default), Right = Confirmer (index 2)
+    -- Left = Cancel (index 1, safe default), Right = Confirm (index 2)
     local bw = math.floor((cw - 36) / 2)
     T.button(cx + 12, cy + ch - 52, bw, 40, "Cancel", T.BG_BTN, T.BORDER_HI, T.TXT_MAIN, nil, T.FL_BOLD)
     addHit(cx + 12, cy + ch - 52, bw, 40, function()
@@ -2342,7 +2349,7 @@ local function stepFocus(delta)
             end
             focusIdx = firstContent
         else
-            -- Flick Up from idle jumps to last item (e.g. Sauvegarder)
+            -- Flick Up from idle jumps to last item (e.g. Save)
             focusIdx = #list
         end
     else
@@ -2398,89 +2405,91 @@ local function navPageStep(delta)
     end
 end
 
+local function cycleFocus(list, delta)
+    if not list or #list == 0 then return end
+    if delta > 0 then
+        focusIdx = (focusIdx % #list) + 1
+    elseif delta < 0 then
+        focusIdx = (focusIdx <= 1) and #list or (focusIdx - 1)
+    end
+end
+
+-- Shared dialog input handler used by both rotary keys and optional stick navigation
+local function handleDialogInput(list, delta, accept, cancel, onAcceptFallback, onCancel)
+    if delta ~= 0 then
+        cycleFocus(list, delta)
+    elseif accept then
+        if focusIdx >= 1 and list[focusIdx] then
+            list[focusIdx].fn()
+            lockAllSticks()
+        elseif onAcceptFallback then
+            onAcceptFallback()
+        end
+    elseif cancel and onCancel then
+        onCancel()
+    end
+end
+
 local function handleKeys(event)
     if event == 0 or event == nil then return end
     if event == EVT_TOUCH_FIRST or event == EVT_TOUCH_BREAK or event == EVT_TOUCH_SLIDE or event == EVT_TOUCH_TAP then
         return
     end
 
+    local isNext = (event == EVT_VIRTUAL_NEXT or event == EVT_VIRTUAL_NEXT_REPT)
+    local isPrev = (event == EVT_VIRTUAL_PREV or event == EVT_VIRTUAL_PREV_REPT)
+    local delta = isNext and 1 or (isPrev and -1 or 0)
+    local isEnter = (event == EVT_VIRTUAL_ENTER)
+    local isExit = (event == EVT_VIRTUAL_EXIT)
+
     if pendingConfirm then
-        local list = focusableList()
-        if event == EVT_VIRTUAL_EXIT then
-            cancelPendingConfirm()
-        elseif (event == EVT_VIRTUAL_NEXT or event == EVT_VIRTUAL_NEXT_REPT) and #list > 0 then
-            focusIdx = (focusIdx % #list) + 1
-        elseif (event == EVT_VIRTUAL_PREV or event == EVT_VIRTUAL_PREV_REPT) and #list > 0 then
-            focusIdx = (focusIdx <= 1) and #list or (focusIdx - 1)
-        elseif event == EVT_VIRTUAL_ENTER and focusIdx >= 1 and list[focusIdx] then
-            list[focusIdx].fn()
-        end
+        handleDialogInput(focusableList(), delta, isEnter, isExit, nil, cancelPendingConfirm)
         return
     end
 
     if pendingNav then
-        local list = focusableList()
-        if event == EVT_VIRTUAL_EXIT then
+        handleDialogInput(focusableList(), delta, isEnter, isExit, nil, function()
             pendingNav = nil
             focusIdx = 0
-        elseif (event == EVT_VIRTUAL_NEXT or event == EVT_VIRTUAL_NEXT_REPT) and #list > 0 then
-            focusIdx = (focusIdx % #list) + 1
-        elseif (event == EVT_VIRTUAL_PREV or event == EVT_VIRTUAL_PREV_REPT) and #list > 0 then
-            focusIdx = (focusIdx <= 1) and #list or (focusIdx - 1)
-        elseif event == EVT_VIRTUAL_ENTER and focusIdx >= 1 and list[focusIdx] then
-            list[focusIdx].fn()
-            focusIdx = 0
-        end
+        end)
         return
     end
 
     if editField then
         if editMeta and editMeta.mode == "choice" then
-            local list = focusableList()
-            if event == EVT_VIRTUAL_EXIT then
-                closeEditor(true)
-            elseif (event == EVT_VIRTUAL_NEXT or event == EVT_VIRTUAL_NEXT_REPT) and #list > 0 then
-                focusIdx = (focusIdx % #list) + 1
-            elseif (event == EVT_VIRTUAL_PREV or event == EVT_VIRTUAL_PREV_REPT) and #list > 0 then
-                focusIdx = (focusIdx <= 1) and #list or (focusIdx - 1)
-            elseif event == EVT_VIRTUAL_ENTER and focusIdx >= 1 and list[focusIdx] then
-                list[focusIdx].fn()
-            end
+            handleDialogInput(focusableList(), delta, isEnter, isExit, nil, function() closeEditor(true) end)
         else
-            if event == EVT_VIRTUAL_EXIT then
+            if isExit then
                 closeEditor(true)
-            elseif event == EVT_VIRTUAL_ENTER then
+            elseif isEnter then
                 commitNumericEditor()
-            elseif event == EVT_VIRTUAL_INC or event == EVT_VIRTUAL_INC_REPT or event == EVT_VIRTUAL_NEXT or event == EVT_VIRTUAL_NEXT_REPT then
-                Controller.incFieldValue(editField, 1)
-            elseif event == EVT_VIRTUAL_DEC or event == EVT_VIRTUAL_DEC_REPT or event == EVT_VIRTUAL_PREV or event == EVT_VIRTUAL_PREV_REPT then
-                Controller.incFieldValue(editField, -1)
+            elseif event == EVT_VIRTUAL_INC or event == EVT_VIRTUAL_INC_REPT or isNext then
+                if Controller.isFieldEditable(editField) then
+                    Controller.incFieldValue(editField, 1)
+                end
+            elseif event == EVT_VIRTUAL_DEC or event == EVT_VIRTUAL_DEC_REPT or isPrev then
+                if Controller.isFieldEditable(editField) then
+                    Controller.incFieldValue(editField, -1)
+                end
             end
         end
         return
     end
 
     if Controller.state == status.confirm then
-        local list = focusableList()
-        if event == EVT_VIRTUAL_ENTER then
-            if focusIdx >= 1 and list[focusIdx] then
-                list[focusIdx].fn()
-            else
-                focusIdx = 1
+        handleDialogInput(
+            focusableList(), delta, isEnter, isExit,
+            function() focusIdx = 1 end,
+            function()
+                Controller.confirmCancel()
+                focusIdx = 0
+                lockAllSticks()
             end
-        elseif event == EVT_VIRTUAL_EXIT then
-            Controller.confirmCancel()
-            focusIdx = 0
-            lockAllSticks()
-        elseif (event == EVT_VIRTUAL_NEXT or event == EVT_VIRTUAL_NEXT_REPT) and #list > 0 then
-            focusIdx = (focusIdx % #list) + 1
-        elseif (event == EVT_VIRTUAL_PREV or event == EVT_VIRTUAL_PREV_REPT) and #list > 0 then
-            focusIdx = (focusIdx <= 1) and #list or (focusIdx - 1)
-        end
+        )
         return
     end
 
-    if event == EVT_VIRTUAL_EXIT then
+    if isExit then
         if focusIdx > 0 then
             focusIdx = 0
         elseif Controller.state == status.pages then
@@ -2488,11 +2497,9 @@ local function handleKeys(event)
         else
             shouldExit = true
         end
-    elseif event == EVT_VIRTUAL_NEXT or event == EVT_VIRTUAL_NEXT_REPT then
-        stepFocus(1)
-    elseif event == EVT_VIRTUAL_PREV or event == EVT_VIRTUAL_PREV_REPT then
-        stepFocus(-1)
-    elseif event == EVT_VIRTUAL_ENTER then
+    elseif delta ~= 0 then
+        stepFocus(delta)
+    elseif isEnter then
         local list = focusableList()
         if focusIdx >= 1 and list[focusIdx] then
             list[focusIdx].fn()
@@ -2554,129 +2561,74 @@ local function handleSticks()
         return
     end
 
-    -- 0. User Confirmation Modal (every parameter edit, save, reload, reboot)
     if pendingConfirm then
-        local list = focusableList()
         local ele = pollStickAxis("ele", true, false)
         local ail = pollStickAxis("ail", false, false)
-        if ele ~= 0 and #list > 0 then
-            if ele < 0 then
-                focusIdx = (focusIdx % #list) + 1
-            else
-                focusIdx = (focusIdx <= 1) and #list or (focusIdx - 1)
-            end
-        elseif ail > 0 then
-            if focusIdx >= 1 and list[focusIdx] then
-                list[focusIdx].fn()
-            else
-                cancelPendingConfirm()
-            end
-        elseif ail < 0 then
-            cancelPendingConfirm()
-        end
+        handleDialogInput(focusableList(), -ele, ail > 0, ail < 0, cancelPendingConfirm, cancelPendingConfirm)
         return
     end
 
-    -- 1. Unsaved-changes modal
     if pendingNav then
         local list = focusableList()
         local ele = pollStickAxis("ele", true, false)
         local ail = pollStickAxis("ail", false, false)
-        if ele ~= 0 and #list > 0 then
-            if ele < 0 then
-                focusIdx = (focusIdx % #list) + 1
-            else
-                focusIdx = (focusIdx <= 1) and #list or (focusIdx - 1)
-            end
-        elseif ail > 0 then
-            if focusIdx >= 1 and list[focusIdx] then
-                list[focusIdx].fn()
+        handleDialogInput(
+            list, -ele, ail > 0, ail < 0,
+            function() if #list > 0 then focusIdx = 1 end end,
+            function()
+                pendingNav = nil
                 focusIdx = 0
                 lockAllSticks()
-            elseif #list > 0 then
-                focusIdx = 1
             end
-        elseif ail < 0 then
-            pendingNav = nil
-            focusIdx = 0
-            lockAllSticks()
-        end
+        )
         return
     end
 
-    -- 2. Confirmation screen (e.g. Acc Cal, Blackbox Erase, Board Info)
-    --    Safe behavior: focusIdx defaults to 1 (Cancel); NEVER auto-accepts!
     if Controller.state == status.confirm then
-        local list = focusableList()
         local ele = pollStickAxis("ele", true, false)
         local ail = pollStickAxis("ail", false, false)
-        if ele ~= 0 and #list > 0 then
-            if ele < 0 then
-                focusIdx = (focusIdx % #list) + 1
-            else
-                focusIdx = (focusIdx <= 1) and #list or (focusIdx - 1)
-            end
-        elseif ail > 0 then
-            if focusIdx >= 1 and list[focusIdx] then
-                list[focusIdx].fn()
-            else
-                Controller.confirmCancel()
-                focusIdx = 0
-                lockAllSticks()
-            end
-        elseif ail < 0 then
+        local cancelConf = function()
             Controller.confirmCancel()
             focusIdx = 0
             lockAllSticks()
         end
+        handleDialogInput(focusableList(), -ele, ail > 0, ail < 0, cancelConf, cancelConf)
         return
     end
 
-    -- 3. Active Field Editor (Choice Grid or Numeric Tuner)
     if editField then
         if editMeta and editMeta.mode == "choice" then
             local list = focusableList()
             local ele = pollStickAxis("ele", true, false)
             local ail = pollStickAxis("ail", false, false)
-            if ele ~= 0 and #list > 0 then
-                if ele < 0 then
-                    focusIdx = (focusIdx % #list) + 1
-                else
-                    focusIdx = (focusIdx <= 1) and #list or (focusIdx - 1)
-                end
-            elseif ail > 0 then
-                if focusIdx >= 1 and list[focusIdx] then
-                    list[focusIdx].fn()
-                    lockAllSticks()
-                elseif #list > 0 then
-                    focusIdx = 1
-                end
-            elseif ail < 0 then
-                closeEditor(true)
-            end
+            handleDialogInput(
+                list, -ele, ail > 0, ail < 0,
+                function() if #list > 0 then focusIdx = 1 end end,
+                function() closeEditor(true) end
+            )
         else
             -- Numeric editor: Roll = fine -/+, Pitch = big -/+ (use ENTER/EXIT or touch for Apply/Cancel)
             local ail = pollStickAxis("ail", true, true)
             local ele = pollStickAxis("ele", true, false)
-            if ail ~= 0 then
-                Controller.incFieldValue(editField, ail)
-            elseif ele ~= 0 then
-                local bigStep = smartBigStep(editField)
-                if (editField.mult or 1) < 0 then bigStep = -bigStep end
-                Controller.setFieldValue(editField, (editField.value or 0) + ele * bigStep)
+            if Controller.isFieldEditable(editField) then
+                if ail ~= 0 then
+                    Controller.incFieldValue(editField, ail)
+                elseif ele ~= 0 then
+                    local bigStep = smartBigStep(editField)
+                    if (editField.mult or 1) < 0 then bigStep = -bigStep end
+                    Controller.setFieldValue(editField, editField.value + ele * bigStep)
+                end
             end
         end
         return
     end
 
-    -- 4. Normal Menu / Settings Navigation (Pitch + Roll only; Yaw is never used)
+    -- Normal Menu / Settings Navigation (Pitch + Roll only; Yaw is never used)
     local ele = pollStickAxis("ele", true, false)
     local ail = pollStickAxis("ail", false, false)
 
-    if ele < 0 then
-        stepFocus(1)
-    elseif ele > 0 then
-        stepFocus(-1)
+    if ele ~= 0 then
+        stepFocus(-ele)
     elseif ail > 0 then
         local list = focusableList()
         if focusIdx >= 1 and list[focusIdx] then
@@ -2700,26 +2652,31 @@ end
 -- ============================================================================
 
 function UI.render(event, touchState)
+    -- Drop any active slider or editor if the page unloaded or switched
+    if Controller.Page ~= lastPageRef or (Controller.Page and Controller.Page.values == nil) then
+        lastPageRef = Controller.Page
+        activeSlider = nil
+        activeSliderOrigVal = nil
+        activeSliderSnap = nil
+        if editField then
+            closeEditor(false)
+        end
+    end
+
     touchState = T.gfx.touch(touchState)
     if menuOpen then
         lockAllSticks()
-        if event == EVT_VIRTUAL_EXIT then
-            menuOpen = false
-            focusIdx = 0
-        elseif event == EVT_VIRTUAL_NEXT or event == EVT_VIRTUAL_NEXT_REPT then
-            local list = focusableList()
-            if #list > 0 then focusIdx = (focusIdx % #list) + 1 end
-        elseif event == EVT_VIRTUAL_PREV or event == EVT_VIRTUAL_PREV_REPT then
-            local list = focusableList()
-            if #list > 0 then focusIdx = (focusIdx <= 1) and #list or (focusIdx - 1) end
-        elseif event == EVT_VIRTUAL_ENTER then
-            local list = focusableList()
-            if focusIdx >= 1 and list[focusIdx] then
-                list[focusIdx].fn()
-            else
-                menuOpen = false
-                focusIdx = 0
-            end
+        local isNext = (event == EVT_VIRTUAL_NEXT or event == EVT_VIRTUAL_NEXT_REPT)
+        local isPrev = (event == EVT_VIRTUAL_PREV or event == EVT_VIRTUAL_PREV_REPT)
+        if event == EVT_VIRTUAL_EXIT or isNext or isPrev or event == EVT_VIRTUAL_ENTER then
+            handleDialogInput(
+                focusableList(),
+                isNext and 1 or (isPrev and -1 or 0),
+                event == EVT_VIRTUAL_ENTER,
+                event == EVT_VIRTUAL_EXIT,
+                function() menuOpen = false; focusIdx = 0 end,
+                function() menuOpen = false; focusIdx = 0 end
+            )
         else
             handleTouch(event, touchState)
         end
@@ -2733,6 +2690,8 @@ function UI.render(event, touchState)
         if not Controller.initStep() then
             hitBoxes = {}
             drawInitScreen()
+            if menuOpen then drawSettingsMenu() end
+            drawFocusRing()
             return shouldExit and 2 or 0
         end
     elseif Controller.state == status.mainMenu then

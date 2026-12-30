@@ -11,8 +11,8 @@ mcuId = nil
 -- commits, and on the 2.12 line re-reading its `get` every frame (2.12.1),
 -- without which a field rewritten out-of-band, like pos_osd's whole editor,
 -- renders stale. So the gate reads the firmware version itself. A colour
--- radio below a floor falls through to ui/lcd.lua and keeps the rendering it
--- has always had; there is no version-nag screen.
+-- radio below a floor falls through to ui/touch_cfg.lua on EdgeTX 2.5.0+,
+-- and to ui/lcd.lua otherwise; there is no version-nag screen.
 local function readUiPref()
     local f = io.open("/SCRIPTS/BF/ui.cfg", "r")
     if not f then
@@ -114,7 +114,7 @@ local function init()
     if radio.highRes and useLvgl then
         UI = loader("ui/lvgl.lua")
     elseif radio.highRes and useTouchCfg then
-        UI = loader("ui/touch_cfg.lua")
+        UI = loader("ui/touch_cfg.lua", lvglSupported)
     else
         UI = loader("ui/lcd.lua")
     end

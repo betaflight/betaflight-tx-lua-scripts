@@ -337,16 +337,26 @@ function Status.getAttitude(rawYawMode)
     return att.roll, att.pitch, att.yaw - off, att.loaded and "MSP" or "WAIT"
 end
 
--- True only when FC status is fresh, telemetry is active, and craft is disarmed
-function Status.isArmedKnownSafe()
+-- True when MSP_STATUS_EX has been received recently over an active link
+function Status.isStatusFresh()
     local st = Status.fcStatus
-    if not Controller.hasTelemetry() or not st.loaded or st.armed then
-        return false
-    end
-    if not st.lastRxTS or st.lastRxTS <= 0 then
+    if not Controller.hasTelemetry() or not st.loaded or not st.lastRxTS or st.lastRxTS <= 0 then
         return false
     end
     return (getTime() - st.lastRxTS) < 400
+end
+
+-- True only when FC status is fresh, telemetry is active, and craft is disarmed
+function Status.isArmedKnownSafe()
+    return Status.isStatusFresh() and not Status.fcStatus.armed
+end
+
+-- Drops any in-flight dashboard/armed poll so a page read or save starts immediately
+function Status.cancelPendingPoll()
+    if pendingCmd ~= nil then
+        pendingCmd = nil
+        mspClearTxQ()
+    end
 end
 
 -- ============================================================================
@@ -355,6 +365,9 @@ end
 
 local function canSendPoll(now)
     if Controller.isBusy() or not Controller.hasTelemetry() then
+        return false
+    end
+    if mspTxBuf and #mspTxBuf > 0 then
         return false
     end
     if pendingCmd ~= nil then
@@ -496,7 +509,7 @@ end)
 Controller.setEventListener(function(ev, Page)
     if ev == "reload" or ev == "refreshValues" then
         clearDirtyTracking()
-        pendingCmd = nil
+        Status.cancelPendingPoll()
     elseif ev == "reboot" then
         Status.fcVersion.loaded = false
         Status.fcVersion.str = nil

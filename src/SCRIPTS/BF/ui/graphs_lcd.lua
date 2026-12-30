@@ -1,7 +1,6 @@
 -- Live Rates & Filters curves rendered with EdgeTX lcd.* (zero flicker)
-local lcd = assert(loadScript("ui/gfx.lua"))()
-local loader = assert(loadScript("loader.lua"))()
-local T = loader("ui/theme.lua")
+local T = ...
+local lcd = T.gfx
 
 local Graphs = {}
 
@@ -39,7 +38,7 @@ local function calcRateDegS(rateType, stick, a, b, c)
         local superFactor = 1 - (rcRate * 200 / maxRate)
         local expo = (s ^ 3) * c + s * (1 - c)
         local denom = math.max(1 - (expo * superFactor), 0.01)
-        return (expo * rcRate * 200) / denom
+        return (s * rcRate * 200) / denom
     elseif rateType == "KISS" then
         local kissRpy = 1 - (s * math.min(b, 0.99))
         local kissExpo = ((s ^ 3) * c + s * (1 - c)) * a
@@ -54,7 +53,7 @@ local function calcRateDegS(rateType, stick, a, b, c)
         if rcRate > 2.0 then
             rcRate = rcRate + 14.54 * (rcRate - 2.0)
         end
-        local rcCommandf = s * ((s ^ 3) * c + s * (1 - c))
+        local rcCommandf = s * ((s ^ 3) * c + (1 - c))
         local angleRate = 200 * rcRate * rcCommandf
         if b > 0 then
             angleRate = angleRate / math.max(1 - (s * b), 0.01)
@@ -143,6 +142,9 @@ end
 -- 2. FILTERS RESPONSE CURVES (FILTERS 1 & FILTERS 2)
 -- ============================================================================
 
+-- Same factors as in the firmware (filter.c): -3 dB at the cutoff for each order
+local CUTOFF_CORRECTION_PT2 = 1.553773974
+local CUTOFF_CORRECTION_PT3 = 1.961459177
 local function lpResponse(freq, cutoff, fType)
     if not cutoff or cutoff <= 0 then return 1.0 end
     local r = freq / cutoff
@@ -152,20 +154,19 @@ local function lpResponse(freq, cutoff, fType)
         local d2 = r / 0.7071
         return 1 / math.sqrt(d1 * d1 + d2 * d2)
     elseif fType == 2 then
-        return 1 / (1 + r2)
+        return 1 / (1 + r2 / (CUTOFF_CORRECTION_PT2 ^ 2))
     elseif fType == 3 then
-        return 1 / ((1 + r2) ^ 1.5)
+        return 1 / ((1 + r2 / (CUTOFF_CORRECTION_PT3 ^ 2)) ^ 1.5)
     end
     return 1 / math.sqrt(1 + r2)
 end
 
+-- Matches filterGetNotchQ() in Betaflight firmware (filter.c)
 local function notchResponse(freq, center, cutoff)
     if not center or center <= 0 or not cutoff or cutoff <= 0 or cutoff >= center then
         return 1.0
     end
-    local bw = (center - cutoff) * 2
-    if bw <= 1 then return 1.0 end
-    local q = center / bw
+    local q = (center * cutoff) / (center * center - cutoff * cutoff)
     local r = freq / center
     local num = math.abs(1 - r * r)
     local den = math.sqrt((1 - r * r) ^ 2 + (r / math.max(q, 0.2)) ^ 2)
@@ -256,7 +257,7 @@ function Graphs.drawFilters1(x, y, w, h, Page)
             * notchResponse(fHz, gN2C, gN2Cut)
         gyroPts[#gyroPts + 1] = { cx, py + ph - 3 - math.floor((ph - 5) * clamp(gGain, 0, 1) + 0.5) }
 
-        if gDynMax > 0 and gDynMax ~= gEff1 then
+        if gDynMin > 0 and gDynMax > gDynMin then
             local gMax = lpResponse(fHz, gDynMax, gLp1T)
                 * lpResponse(fHz, gLp2, gLp2T)
                 * notchResponse(fHz, gN1C, gN1Cut)
@@ -310,14 +311,14 @@ function Graphs.drawFilters2(x, y, w, h, Page)
         lcd.drawLine(gx, py + 1, gx, py + ph - 2, T.FL_DOTTED, T.GRID_LINE)
     end
 
-    if dnMin > 0 and dnMax > dnMin then
+    if dnCount > 0 and dnMin > 0 and dnMax > dnMin then
         local x1 = px + math.floor(pw * clamp(dnMin / maxHz, 0, 1))
         local x2 = px + math.floor(pw * clamp(dnMax / maxHz, 0, 1))
         local bw = math.max(x2 - x1, 4)
         T.fill(x1, py + 2, bw, ph - 4, T.BG_CARD_ALT)
         T.frame(x1, py + 2, bw, ph - 4, T.COL_PURPLE, 1)
 
-        local notchNum = math.max(math.min(dnCount, 5), 1)
+        local notchNum = math.min(dnCount, 5)
         local qVal = math.max((dnQ > 0 and dnQ or 300) / 100, 1.0)
         local pts = {}
         local steps = 36
