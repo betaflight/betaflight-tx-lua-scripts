@@ -36,6 +36,8 @@ local prevState
 local saveTS = 0
 local saveRetries = 0
 local init
+local mspListener
+local eventListener
 
 --- Read by the renderer, written only here.
 Controller.state = status.init
@@ -70,11 +72,37 @@ end
 -- Page lifecycle
 -- ============================================================================
 
+--- Register an optional MSP reply listener for renderer-specific requests
+--- (e.g. dashboard status/attitude polling). Returning true consumes the reply
+--- so processMspReply() skips page handling for that frame.
+function Controller.setMspListener(fn)
+    mspListener = fn
+end
+
+--- Register an optional lifecycle listener notified on "reload",
+--- "refreshValues", "pageLoaded", "reboot", and "confirmAccept".
+function Controller.setEventListener(fn)
+    eventListener = fn
+end
+
+--- True while a page read or save is in flight. Renderers that issue extra
+--- MSP requests can check this so they never race with page traffic.
+function Controller.isBusy()
+    if Controller.saving then
+        return true
+    end
+    local Page = Controller.Page
+    return Page ~= nil and Page.read ~= nil and Page.values == nil
+end
+
 --- Drop the loaded page so the next frame re-reads it from the FC.
 function Controller.reload()
     Controller.Page = nil
     Controller.saving = false
     saveTS = 0
+    if eventListener then
+        eventListener("reload")
+    end
     collectgarbage()
 end
 
@@ -92,6 +120,9 @@ function Controller.refreshValues()
     if Page then
         Page.values = nil
         Page.reqTS = nil
+    end
+    if eventListener then
+        eventListener("refreshValues", Page)
     end
 end
 
@@ -158,8 +189,14 @@ end
 --- Accepting a confirmation hands its init step back to the init state, which
 --- runs it frame by frame until it reports done.
 function Controller.confirmAccept()
+    if mspClearTxQ then
+        mspClearTxQ()
+    end
     Controller.state = status.init
     init = Controller.Page.init
+    if eventListener then
+        eventListener("confirmAccept")
+    end
     Controller.reload()
 end
 
@@ -201,7 +238,7 @@ end
 
 function Controller.savePage()
     local Page = Controller.Page
-    if not Page.values or not Page.write then
+    if not Page or not Page.values or not Page.write then
         return
     end
     local payload = Page.values
@@ -220,6 +257,9 @@ end
 
 function Controller.reboot()
     protocol.mspRead(uiMsp.reboot)
+    if eventListener then
+        eventListener("reboot")
+    end
     Controller.reload()
 end
 
@@ -358,8 +398,9 @@ function Controller.setFieldValue(f, value)
     local Page = Controller.Page
     local scale = f.scale or 1
     local mult = f.mult or 1
+    local step = math.abs(mult)
     f.value = clipValue(value, (f.min or 0) / scale, (f.max or 255) / scale)
-    f.value = math.floor(f.value * scale / mult + 0.5) * mult / scale
+    f.value = math.floor(f.value * scale / step + 0.5) * step / scale
     for idx = 1, #f.vals do
         Page.values[f.vals[idx]] = bit32.rshift(math.floor(f.value * scale + 0.5), (idx - 1) * 8)
     end
@@ -370,7 +411,7 @@ end
 
 --- Step a field by one detent in either direction.
 function Controller.incFieldValue(f, inc)
-    Controller.setFieldValue(f, f.value + inc * (f.mult or 1) / (f.scale or 1))
+    Controller.setFieldValue(f, (f.value or 0) + inc * (f.mult or 1) / (f.scale or 1))
 end
 
 function Controller.postEdit(f)
@@ -416,6 +457,9 @@ local function valuesChanged(Page, was)
 end
 
 local function processMspReply(cmd, rx_buf, err)
+    if mspListener and cmd ~= nil and mspListener(cmd, rx_buf, err) then
+        return
+    end
     local Page = Controller.Page
     if not Page or not rx_buf then
         return
@@ -479,6 +523,9 @@ local function processMspReply(cmd, rx_buf, err)
         end
         if Page.postLoad then
             Page.postLoad(Page)
+        end
+        if eventListener then
+            eventListener("pageLoaded", Page)
         end
         -- Compared here rather than field by field above, because above is not
         -- where a page's values are finished: pos_osd declares `vals` that the
