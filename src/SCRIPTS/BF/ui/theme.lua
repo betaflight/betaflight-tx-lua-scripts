@@ -1,5 +1,6 @@
 -- Betaflight Configurator dark theme & LCD drawing helpers (multi-resolution colour LCD)
 local gfx = assert(loadScript("ui/gfx.lua"))()
+gfx.load()
 local lcd = gfx
 
 local function rgb(r, g, b)

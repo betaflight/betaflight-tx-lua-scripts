@@ -77,7 +77,7 @@ Colour radios using the Touch UI (EdgeTX 2.5.0+ non-LVGL, or selected on LVGL-ca
 - [ROTARY ENCODER] - Move focus between controls. Press [ENTER] to edit or confirm.
 - [PAGE] - Move to the next or previous page / category.
 - [EXIT] - Cancel an open editor/dialog, return to Setup 3D, or exit from Setup 3D.
-- `...` Settings button (top-right) - Toggle optional stick navigation (OFF by default) or switch back to LVGL.
+- `...` Settings button (top-right) - Switch language (English default / French, saved in `/SCRIPTS/BF/lang.cfg`), toggle optional stick navigation (OFF by default), or switch back to LVGL.
 
 There is no function menu on an LVGL or Touch UI colour radio. On LVGL, "Save page" is the last row of every
 settings page, and the actions that concern the flight controller rather than the
