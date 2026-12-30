@@ -1657,7 +1657,7 @@ local function drawSettingsMenu()
     hitBoxes = {}
     local hasLvgl = lvglSupported and true or false
     local w = math.min(280, T.W - 24)
-    local h = hasLvgl and 158 or 120
+    local h = hasLvgl and 196 or 158
     local x, y = math.floor((T.W - w) / 2), math.floor((T.H - h) / 2)
 
     -- Backdrop tap closes Settings; modal body absorbs misses inside the card
@@ -1668,6 +1668,13 @@ local function drawSettingsMenu()
     T.text(x + 12, y + 10, "Settings", T.TXT_MAIN, T.FL_BOLD)
 
     local rowY = y + 36
+    local langLbl = (T.gfx.lang == "fr") and "Language: Francais" or "Language: English"
+    T.button(x + 12, rowY, w - 24, 32, langLbl, T.BG_BTN, T.BORDER_HI, T.TXT_MAIN, T.COL_CYAN, T.FL_SML)
+    addHit(x + 12, rowY, w - 24, 32, function()
+        T.gfx.save(T.gfx.lang == "fr" and "en" or "fr")
+    end, 9)
+    rowY = rowY + 38
+
     local stLbl = stickNavEnabled and "Stick nav: ON" or "Stick nav: OFF"
     T.button(x + 12, rowY, w - 24, 32, stLbl, stickNavEnabled and T.BG_BTN_ACT or T.BG_BTN, T.BORDER_HI, T.TXT_MAIN, stickNavEnabled and T.COL_AMBER or T.COL_SLATE, T.FL_SML)
     addHit(x + 12, rowY, w - 24, 32, function()
