@@ -141,6 +141,11 @@ function Status.snapshotClean(Page)
     cleanPageSnap = Status.snapshotPageState(Page)
 end
 
+-- Restores the loaded values of the open page
+function Status.discardChanges()
+    Status.restorePageState(cleanPageSnap)
+end
+
 function Status.getCleanValue(f)
     local Page = Controller.Page
     if not Page or Page ~= cleanPageRef or not Page.fields then
