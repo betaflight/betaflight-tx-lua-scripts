@@ -2700,6 +2700,8 @@ function UI.render(event, touchState)
             return shouldExit and 2 or 0
         end
     elseif Controller.state == status.mainMenu then
+        -- Cancel on a download prompt leads here with a page category selected
+        if activeCat ~= "tools" then activeCat = "dash" end
         Status.pollDashboardStatus()
     elseif Controller.state == status.pages then
         if Controller.saving then
