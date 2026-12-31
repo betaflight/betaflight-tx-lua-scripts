@@ -367,9 +367,6 @@ local function canSendPoll(now)
     if Controller.isBusy() or not Controller.hasTelemetry() then
         return false
     end
-    if mspTxBuf and #mspTxBuf > 0 then
-        return false
-    end
     if pendingCmd ~= nil then
         if (now - pendingTS) < POLL_TIMEOUT then
             return false

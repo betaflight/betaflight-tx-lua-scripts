@@ -161,12 +161,18 @@ local function lpResponse(freq, cutoff, fType)
     return 1 / math.sqrt(1 + r2)
 end
 
--- Matches filterGetNotchQ() in Betaflight firmware (filter.c)
-local function notchResponse(freq, center, cutoff)
-    if not center or center <= 0 or not cutoff or cutoff <= 0 or cutoff >= center then
+-- Matches filterGetNotchQ() in Betaflight firmware (filter.c), or uses an explicit Q
+local function notchResponse(freq, center, cutoff, qOverride)
+    if not center or center <= 0 then
         return 1.0
     end
-    local q = (center * cutoff) / (center * center - cutoff * cutoff)
+    local q = qOverride
+    if not q then
+        if not cutoff or cutoff <= 0 or cutoff >= center then
+            return 1.0
+        end
+        q = (center * cutoff) / (center * center - cutoff * cutoff)
+    end
     local r = freq / center
     local num = math.abs(1 - r * r)
     local den = math.sqrt((1 - r * r) ^ 2 + (r / math.max(q, 0.2)) ^ 2)
@@ -174,15 +180,19 @@ local function notchResponse(freq, center, cutoff)
     return clamp(num / den, 0, 1)
 end
 
-local function valByByte(Page, byteIdx)
-    if not Page or not Page.fields then return 0 end
+local function findFieldVal(Page, byteIdx)
+    if not Page or not Page.fields then return nil end
     for i = 1, #Page.fields do
         local f = Page.fields[i]
         if f.vals and f.vals[1] == byteIdx then
             return f.value or 0
         end
     end
-    return 0
+    return nil
+end
+
+local function valByByte(Page, byteIdx)
+    return findFieldVal(Page, byteIdx) or 0
 end
 
 function Graphs.drawFilters1(x, y, w, h, Page)
@@ -287,7 +297,7 @@ function Graphs.drawFilters2(x, y, w, h, Page)
 
     local rpmHarm = valByByte(Page, 44)
     local rpmMin  = valByByte(Page, 45)
-    local dnCount = valByByte(Page, 49)
+    local dnCount = findFieldVal(Page, 49)
     local dnQ     = valByByte(Page, 40)
     local dnMin   = valByByte(Page, 42)
     local dnMax   = valByByte(Page, 46)
@@ -311,14 +321,14 @@ function Graphs.drawFilters2(x, y, w, h, Page)
         lcd.drawLine(gx, py + 1, gx, py + ph - 2, T.FL_DOTTED, T.GRID_LINE)
     end
 
-    if dnCount > 0 and dnMin > 0 and dnMax > dnMin then
+    if (dnCount == nil or dnCount > 0) and dnMin > 0 and dnMax > dnMin then
         local x1 = px + math.floor(pw * clamp(dnMin / maxHz, 0, 1))
         local x2 = px + math.floor(pw * clamp(dnMax / maxHz, 0, 1))
         local bw = math.max(x2 - x1, 4)
         T.fill(x1, py + 2, bw, ph - 4, T.BG_CARD_ALT)
         T.frame(x1, py + 2, bw, ph - 4, T.COL_PURPLE, 1)
 
-        local notchNum = math.min(dnCount, 5)
+        local notchNum = math.min(dnCount or 3, 5)
         local qVal = math.max((dnQ > 0 and dnQ or 300) / 100, 1.0)
         local pts = {}
         local steps = 36
@@ -327,8 +337,7 @@ function Graphs.drawFilters2(x, y, w, h, Page)
             local gain = 1.0
             for n = 1, notchNum do
                 local cHz = dnMin + ((dnMax - dnMin) * n) / (notchNum + 1)
-                local cutHz = math.max(cHz - (cHz / (qVal * 2)), 1)
-                gain = gain * notchResponse(fHz, cHz, cutHz)
+                gain = gain * notchResponse(fHz, cHz, nil, qVal)
             end
             local cx = px + 2 + math.floor((pw - 4) * (s / steps) + 0.5)
             local cy = py + ph - 4 - math.floor((ph - 8) * clamp(gain, 0, 1) + 0.5)

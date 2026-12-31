@@ -756,6 +756,15 @@ end
 
 local function activateField(f, title, accentCol)
     if not Controller.isFieldEditable(f) then return end
+    if isOsdSelectorField(f) and Status.isPageDirty() then
+        pendingNav = function()
+            if Controller.isFieldEditable(f) then
+                activateField(f, title, accentCol)
+            end
+        end
+        focusIdx = 0
+        return
+    end
     if isToggle(f) then
         local oldSnap = snapshotPageState(Controller.Page)
         local ov = f.value or 0
