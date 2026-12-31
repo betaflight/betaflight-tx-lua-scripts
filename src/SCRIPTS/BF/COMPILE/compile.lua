@@ -1,7 +1,7 @@
 local i = 1
 
 local function compile()
-    local script = assert(loadScript("COMPILE/scripts.lua"))(i)
+    local script = assert(loadScript("COMPILE/scripts.lua", "t"))(i)
     collectgarbage()
     i = i + 1
     if script then
@@ -12,10 +12,10 @@ local function compile()
         collectgarbage()
         return 0
     end
-    local file = io.open("COMPILE/scripts_compiled.lua", 'w')
-    io.write(file, "return true")
+    local file = assert(io.open("COMPILE/scripts_compiled.lua", "w"))
+    assert(io.write(file, "return true"))
     io.close(file)
-    assert(loadScript("COMPILE/scripts_compiled.lua", 'c'))
+    assert(loadScript("COMPILE/scripts_compiled.lua", "c"))
     return 1
 end
 

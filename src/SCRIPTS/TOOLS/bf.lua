@@ -69,9 +69,11 @@ local M = {}
 -- 128x64 radio out of heap. COMPILE/compile.lua walks the manifest one file
 -- per frame instead; it is a complete tool in itself, so nothing below this
 -- point loads until it has finished and the tool is opened again.
-local scriptsCompiled = assert(loadScript("COMPILE/scripts_compiled.lua"))()
+-- Read as text ('t') so an old scripts_compiled.luac left over from a previous
+-- installation cannot mask the `return false` shipped in a new release.
+local scriptsCompiled = assert(loadScript("COMPILE/scripts_compiled.lua", "t"))()
 if not scriptsCompiled then
-    M.run = assert(loadScript("COMPILE/compile.lua"))()
+    M.run = assert(loadScript("COMPILE/compile.lua", "t"))()
     -- compile.lua draws with lcd.*, and the firmware only allows that when the
     -- script has not claimed an LVGL layout. Report false for this launch; the
     -- next one picks the real backend.
