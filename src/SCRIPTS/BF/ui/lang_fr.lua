@@ -1,7 +1,9 @@
 -- French translations for the Touch UI (English is the source default)
 local exact = {
     ["ACTIVE"] = "ACTIF",
-    ["DISCARD CHANGES"] = "ANNULER MODIFICATIONS",
+    ["DISCARD CHANGES"] = "IGNORER MODIFICATIONS",
+    ["DISCARD"] = "IGNORER",
+    ["Select another element"] = "Choisir un autre element",
     ["APPLY"] = "APPLIQUER",
     ["ARMED"] = "ARME",
     ["AXIS"] = "AXE",
