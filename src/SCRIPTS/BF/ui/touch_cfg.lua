@@ -373,7 +373,7 @@ local function categoryOfTitle(title)
     return "sys"
 end
 
--- Orders sub-tabs like Betaflight PC: Sliders first on PIDs and Filtres!
+-- Orders sub-tabs like Betaflight PC: Sliders first on PIDs and Filters!
 local function pagesInCategory(catId)
     local out = {}
     if not Controller.PageFiles then return out end
@@ -757,12 +757,17 @@ end
 local function activateField(f, title, accentCol)
     if not Controller.isFieldEditable(f) then return end
     if isOsdSelectorField(f) and Status.isPageDirty() then
-        pendingNav = function()
-            if Controller.isFieldEditable(f) then
+        openConfirm({
+            title  = "DISCARD CHANGES",
+            label  = string.format("Discard %d change(s)?", Status.dirtyCount()),
+            detail = "Select another element",
+            color  = T.COL_ERR,
+            okText = "DISCARD",
+            onOk   = function()
+                Status.discardChanges()
                 activateField(f, title, accentCol)
-            end
-        end
-        focusIdx = 0
+            end,
+        })
         return
     end
     if isToggle(f) then
@@ -1102,7 +1107,7 @@ local function drawDashboard(x, topY, bottomY)
             T.text(x + cw - 8, subTextY, i2cTxt, i2cCol, bit32.bor(T.FL_SML, T.FL_RIGHT))
         end
 
-        -- Tap card to jump straight to full FC Info & Maintenance (Outils)
+        -- Tap card to jump straight to full FC Info & Maintenance (Tools)
         addHit(x, y, cw, fh, function() selectCategory("tools") end, 1)
     end
     y = y + fh + 3
@@ -2103,6 +2108,7 @@ local function drawUnsavedModal()
     T.button(mx + 16, my + 60, mw - 32, 38, "Save now", T.COL_AMBER, T.BF_ORANGE, T.TXT_DARK, nil, T.FL_BOLD)
     addHit(mx + 16, my + 60, mw - 32, 38, function()
         pendingNav = nil
+        focusIdx = 0
         Status.cancelPendingPoll()
         Controller.savePage()
     end, 5)
@@ -2111,12 +2117,13 @@ local function drawUnsavedModal()
     addHit(mx + 16, my + 104, mw - 32, 36, function()
         local fn = pendingNav
         pendingNav = nil
+        focusIdx = 0
         Controller.reload()
         if fn then fn() end
     end, 5)
 
     T.button(mx + 16, my + 146, mw - 32, 34, "Cancel (stay)", T.BG_BTN, T.BORDER_HI, T.TXT_MAIN, nil, T.FL_BOLD)
-    addHit(mx + 16, my + 146, mw - 32, 34, function() pendingNav = nil end, 5)
+    addHit(mx + 16, my + 146, mw - 32, 34, function() pendingNav = nil; focusIdx = 0 end, 5)
 end
 
 local function drawConfirmActionModal()
@@ -2336,6 +2343,15 @@ local function handleTouch(event, touchState)
     end
 end
 
+local function cycleFocus(list, delta)
+    if not list or #list == 0 then return end
+    if delta > 0 then
+        focusIdx = (focusIdx % #list) + 1
+    elseif delta < 0 then
+        focusIdx = (focusIdx <= 1) and #list or (focusIdx - 1)
+    end
+end
+
 -- Shared focus movement helper for both Rotary Wheel and Radio Sticks
 local function stepFocus(delta)
     local list = focusableList()
@@ -2376,11 +2392,7 @@ local function stepFocus(delta)
             end
         end
 
-        if delta > 0 then
-            focusIdx = (focusIdx % #list) + 1
-        else
-            focusIdx = (focusIdx <= 1) and #list or (focusIdx - 1)
-        end
+        cycleFocus(list, delta)
     end
 
     local b = list[focusIdx]
@@ -2411,15 +2423,6 @@ local function navPageStep(delta)
     else
         stepCategory(delta)
         lockAllSticks()
-    end
-end
-
-local function cycleFocus(list, delta)
-    if not list or #list == 0 then return end
-    if delta > 0 then
-        focusIdx = (focusIdx % #list) + 1
-    elseif delta < 0 then
-        focusIdx = (focusIdx <= 1) and #list or (focusIdx - 1)
     end
 end
 
