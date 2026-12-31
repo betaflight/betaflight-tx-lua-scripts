@@ -33,6 +33,8 @@ local saveTimeout = protocol.saveTimeout
 local saveMaxRetries = protocol.saveMaxRetries
 
 local prevState
+-- Where cancelling the open confirmation leads. Usually prevState, see selectPage().
+local cancelState
 local saveTS = 0
 local saveRetries = 0
 local init
@@ -143,6 +145,10 @@ function Controller.selectPage()
         local divert = loader(selected.init)
         if divert then
             Controller.confirm(divert)
+            -- The page cannot open without the file the prompt offers to
+            -- download, so going back to it would only ask again. prevState
+            -- stays, because accepting does continue to the page.
+            cancelState = status.mainMenu
             return
         end
     end
@@ -181,6 +187,7 @@ end
 
 function Controller.confirm(script)
     prevState = Controller.state
+    cancelState = prevState
     Controller.state = status.confirm
     Controller.reload()
     Controller.Page = loader(script)
@@ -203,7 +210,7 @@ end
 
 function Controller.confirmCancel()
     Controller.reload()
-    Controller.state = prevState
+    Controller.state = cancelState
     prevState = nil
 end
 
@@ -240,6 +247,12 @@ end
 function Controller.savePage()
     local Page = Controller.Page
     if not Page or not Page.values or not Page.write then
+        return
+    end
+    -- A reply that is too short, or that postLoad rejected (vtx.lua empties the
+    -- table), leaves nothing valid to send. Only the first attempt is checked:
+    -- some preSave functions empty Page.values, and a resend must still go out.
+    if not Controller.saving and #Page.values < Page.minBytes then
         return
     end
     local payload = Page.values
