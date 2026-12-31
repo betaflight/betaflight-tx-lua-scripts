@@ -122,7 +122,9 @@ function mspPollReply()
         if mspData == nil then
             return nil
         elseif mspReceivedReply(mspData) then
-            mspLastReq = 0
+            if mspRxReq == mspLastReq then
+                mspLastReq = 0
+            end
             return mspRxReq, mspRxBuf, mspRxError
         end     
     end
