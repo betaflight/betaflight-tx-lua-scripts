@@ -1,5 +1,11 @@
 local i = 1
 
+-- Small screens only use ui/lcd.lua. The other UI files are for colour radios,
+-- and a monochrome radio does not have enough memory to compile the largest one.
+local function isUnusedUi(script)
+    return LCD_W < 320 and string.find(script, "/ui/", 1, true) and not string.find(script, "/ui/lcd.lua", 1, true)
+end
+
 local function compile()
     local script = assert(loadScript("COMPILE/scripts.lua", "t"))(i)
     collectgarbage()
@@ -8,7 +14,9 @@ local function compile()
         lcd.clear()
         lcd.drawText(2, 2, "Compiling...", SMLSIZE)
         lcd.drawText(2, 22, script, SMLSIZE)
-        assert(loadScript(script, 'c'))
+        if not isUnusedUi(script) then
+            assert(loadScript(script, 'c'))
+        end
         collectgarbage()
         return 0
     end
