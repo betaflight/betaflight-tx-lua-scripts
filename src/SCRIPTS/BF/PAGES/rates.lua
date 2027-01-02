@@ -14,10 +14,8 @@ local fields = {}
 -- Monochrome radios get a fourth column with the rate at full stick. Older
 -- firmware does not send the rates type, so the formula is not known there.
 local showMaxRate = apiVersion >= 1.43 and not radio.highRes
-local cols = { tableSpacing.col, tableSpacing.col, tableSpacing.col, tableSpacing.col }
-if showMaxRate and LCD_W < 160 then
-    cols = { 24, 28, 29, 24 }
-end
+local col = tableSpacing.col
+local cols = showMaxRate and template.rateCols or { col, col, col, col }
 
 if apiVersion >= 1.16 then
     y = yMinLim - tableSpacing.header
