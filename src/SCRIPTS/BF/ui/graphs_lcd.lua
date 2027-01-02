@@ -26,42 +26,6 @@ end
 -- 1. RATES CURVE (ACTUAL, BF, QUICK, KISS, RF)
 -- ============================================================================
 
-local function calcRateDegS(rateType, stick, a, b, c)
-    local s = clamp(stick, 0, 1)
-    if rateType == "ACTUAL" then
-        local expof = s * ((s ^ 5) * c + s * (1 - c))
-        local movement = math.max(b - a, 0)
-        return a * s + movement * expof
-    elseif rateType == "QUICK" then
-        local rcRate = math.max(a, 0.01)
-        local maxRate = math.max(b, rcRate * 200)
-        local superFactor = 1 - (rcRate * 200 / maxRate)
-        local expo = (s ^ 3) * c + s * (1 - c)
-        local denom = math.max(1 - (expo * superFactor), 0.01)
-        return (s * rcRate * 200) / denom
-    elseif rateType == "KISS" then
-        local kissRpy = 1 - (s * math.min(b, 0.99))
-        local kissExpo = ((s ^ 3) * c + s * (1 - c)) * a
-        return (200 * kissExpo) / math.max(kissRpy, 0.01)
-    elseif rateType == "RF" then
-        local expo = c / 100
-        local acro = b / 100
-        local angleRate = (1 + 0.01 * expo * 100 * (s * s - 1)) * s * a
-        return angleRate * (1 + s * acro)
-    else
-        local rcRate = a
-        if rcRate > 2.0 then
-            rcRate = rcRate + 14.54 * (rcRate - 2.0)
-        end
-        local rcCommandf = s * ((s ^ 3) * c + (1 - c))
-        local angleRate = 200 * rcRate * rcCommandf
-        if b > 0 then
-            angleRate = angleRate / math.max(1 - (s * b), 0.01)
-        end
-        return angleRate
-    end
-end
-
 function Graphs.drawRates(x, y, w, h, Page)
     if not Page or not Page.fields or #Page.fields < 9 then return end
 
@@ -71,6 +35,10 @@ function Graphs.drawRates(x, y, w, h, Page)
     elseif Page.ratesType then
         rateType = Page.ratesType
     end
+
+    -- Kept on the page, so it is freed together with it
+    Page.rateCalc = Page.rateCalc or assert(loadScript("rate_calc.lua"))()
+    local calc = Page.rateCalc
 
     local f = Page.fields
     local axes = {
@@ -86,7 +54,8 @@ function Graphs.drawRates(x, y, w, h, Page)
     local maxDeg = 400
     local peaks = {}
     for i = 1, 3 do
-        local pk = math.floor(calcRateDegS(rateType, 1.0, axes[i].a, axes[i].b, axes[i].c) + 0.5)
+        axes[i].limit = calc.limit(Page.values, i)
+        local pk = math.floor(calc.degS(rateType, 1.0, axes[i].a, axes[i].b, axes[i].c, axes[i].limit) + 0.5)
         peaks[i] = pk
         if pk > maxDeg then maxDeg = pk end
     end
@@ -129,7 +98,7 @@ function Graphs.drawRates(x, y, w, h, Page)
         local pts = {}
         for s = 0, steps do
             local st = s / steps
-            local deg = calcRateDegS(rateType, st, ax.a, ax.b, ax.c)
+            local deg = calc.degS(rateType, st, ax.a, ax.b, ax.c, ax.limit)
             local cx = px + 2 + math.floor((pw - 4) * st + 0.5)
             local cy = py + ph - 3 - math.floor((ph - 5) * clamp(deg / maxDeg, 0, 1) + 0.5)
             pts[#pts + 1] = { cx, cy }

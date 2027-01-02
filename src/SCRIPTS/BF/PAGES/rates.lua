@@ -11,6 +11,12 @@ local inc = { x = function(val) x = x + val return x end, y = function(val) y = 
 local labels = {}
 local fields = {}
 
+-- Monochrome radios get a fourth column with the rate at full stick. Older
+-- firmware does not send the rates type, so the formula is not known there.
+local showMaxRate = apiVersion >= 1.43 and not radio.highRes
+local col = tableSpacing.col
+local cols = showMaxRate and template.rateCols or { col, col, col, col }
+
 if apiVersion >= 1.16 then
     y = yMinLim - tableSpacing.header
 
@@ -20,7 +26,7 @@ if apiVersion >= 1.16 then
     labels[#labels + 1] = { t = "PITCH", x = x, y = inc.y(tableSpacing.row) }
     labels[#labels + 1] = { t = "YAW",   x = x, y = inc.y(tableSpacing.row) }
 
-    x = x + tableSpacing.col
+    x = x + cols[1]
     y = yMinLim - tableSpacing.header
 
     labels[#labels + 1] = { t = "RC",    x = x, y = inc.y(tableSpacing.header) }
@@ -34,7 +40,7 @@ if apiVersion >= 1.16 then
     end
     fields[#fields + 1] = {              x = x, y = inc.y(tableSpacing.row), min = 0, max = 255, vals = { 12 }, scale = 100 }
 
-    x = x + tableSpacing.col
+    x = x + cols[2]
     y = yMinLim - tableSpacing.header
 
     labels[#labels + 1] = { t = "Super", x = x, y = inc.y(tableSpacing.header) }
@@ -43,7 +49,7 @@ if apiVersion >= 1.16 then
     fields[#fields + 1] = {              x = x, y = inc.y(tableSpacing.row), min = 0, max = 100, vals = { 4 }, scale = 100 }
     fields[#fields + 1] = {              x = x, y = inc.y(tableSpacing.row), min = 0, max = 255, vals = { 5 }, scale = 100 }
 
-    x = x + tableSpacing.col
+    x = x + cols[3]
     y = yMinLim - tableSpacing.header
 
     labels[#labels + 1] = { t = "RC",    x = x, y = inc.y(tableSpacing.header) }
@@ -82,6 +88,31 @@ if apiVersion >= 1.16 and apiVersion <= 1.44 then
     labels[#labels + 1] = { t = "TPA",            x = x,          y = inc.y(lineSpacing) }
     fields[#fields + 1] = { t = "Rate",           x = x + indent, y = inc.y(lineSpacing), sp = x + sp, min = 0, max = 100, vals = { 6 } , scale = 100 }
     fields[#fields + 1] = { t = "Breakpoint",     x = x + indent, y = inc.y(lineSpacing), sp = x + sp, min = 1000, max = 2000, vals = { 9, 10 } }
+end
+
+if showMaxRate then
+    local calc = assert(loadScript("rate_calc.lua"))()
+    local maxRates = {}
+
+    x = margin + cols[1] + cols[2] + cols[3] + cols[4]
+    y = yMinLim - tableSpacing.header
+
+    labels[#labels + 1] = { t = "Max",            x = x,          y = inc.y(tableSpacing.header) }
+    labels[#labels + 1] = { t = "dps",            x = x,          y = inc.y(tableSpacing.header) }
+    for axis = 1, 3 do
+        maxRates[axis] = { t = "",                x = x,          y = inc.y(tableSpacing.row) }
+        labels[#labels + 1] = maxRates[axis]
+    end
+
+    -- upd runs on every redraw, so the column follows the value being edited
+    fields[1].upd = function(self)
+        for axis = 1, 3 do
+            local a, b, c = self.fields[axis].value, self.fields[axis + 3].value, self.fields[axis + 6].value
+            if self.ratesType and a and b and c then
+                maxRates[axis].t = math.floor(calc.degS(self.ratesType, 1, a, b, c, calc.limit(self.values, axis)) + 0.5)
+            end
+        end
+    end
 end
 
 return {
